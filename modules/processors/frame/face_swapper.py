@@ -32,11 +32,12 @@ models_dir = os.path.join(
 )
 
 def pre_check() -> bool:
-    download_directory_path = abs_dir
+    download_directory_path = models_dir
+    # Download only the best quality model
     conditional_download(
         download_directory_path,
         [
-            "https://huggingface.co/hacksider/deep-live-cam/blob/main/inswapper_128_fp16.onnx"
+            "https://huggingface.co/hacksider/deep-live-cam/resolve/main/inswapper_128.onnx"
         ],
     )
     return True
@@ -44,10 +45,10 @@ def pre_check() -> bool:
 
 def pre_start() -> bool:
     # Simplified pre_start, assuming checks happen before calling process functions
-    model_path = os.path.join(models_dir, "inswapper_128_fp16.onnx")
+    model_path = os.path.join(models_dir, "inswapper_128.onnx")
     if not os.path.exists(model_path):
-        update_status(f"Model not found: {model_path}. Please download it.", NAME)
-        return False
+        update_status("Best quality model not found. It will be downloaded automatically when needed.", NAME)
+        # Don't return False here - let get_face_swapper handle the download
 
     # Try to get the face swapper to ensure it loads correctly
     if get_face_swapper() is None:
@@ -63,10 +64,22 @@ def get_face_swapper() -> Any:
 
     with THREAD_LOCK:
         if FACE_SWAPPER is None:
+            # Use only the best quality model: inswapper_128.onnx (FP32, best quality)
             model_name = "inswapper_128.onnx"
-            if "CUDAExecutionProvider" in modules.globals.execution_providers:
-                model_name = "inswapper_128_fp16.onnx"
+            model_url = "https://huggingface.co/hacksider/deep-live-cam/resolve/main/inswapper_128.onnx"
             model_path = os.path.join(models_dir, model_name)
+            
+            # Check if model exists, if not, download it
+            if not os.path.exists(model_path):
+                update_status(f"Model not found: {model_path}. Downloading best quality model...", NAME)
+                conditional_download(models_dir, [model_url])
+                
+                # Check again after download attempt
+                if not os.path.exists(model_path):
+                    update_status(f"Model not found: {model_path}. Please download it manually.", NAME)
+                    FACE_SWAPPER = None
+                    return None
+            
             update_status(f"Loading face swapper model from: {model_path}", NAME)
             try:
                 # Ensure the providers list is correctly passed
@@ -1013,7 +1026,7 @@ def create_face_mask(face: Face, frame: Frame) -> np.ndarray:
         # Calculate convex hull of these points
         # Use try-except as convexHull can fail on degenerate input
         try:
-             hull = cv2.convexHull(full_face_poly.astype(np.float32)) # Use float for accuracy
+             hull = cv2.convexHull(face_outline_points.astype(np.float32)) # Use float for accuracy
              if hull is None or len(hull) < 3:
                  # print("Warning: Convex hull calculation failed or returned too few points.")
                  # Fallback: use bounding box of landmarks? Or just return empty mask?
